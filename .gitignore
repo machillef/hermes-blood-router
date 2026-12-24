@@ -1,0 +1,13 @@
+__pycache__/
+.blood/
+.ruff_cache/
+*.db*
+.env*
+*.log
+.venv/
+active.json
+policy-*
+fcb
+stage-*/
+mode
+*.lock
