@@ -1,0 +1,10 @@
+name: web-blood-router
+version: 2.0.0
+kind: backend
+description: "Offline Blood Markdown for selected public pages; layered Firecrawl otherwise."
+author: local
+python_dependencies:
+  - selectolax==1.0.2
+  - urllib3>=2.5,<3
+provides_web_providers:
+  - blood-router

@@ -1,0 +1,32 @@
+name: Check router
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Python state tests and source approval
+        run: |
+          python3 -m compileall -q web-blood-router refresh.py integration.py
+          python3 -m unittest -v test_history test_deadline
+          python3 -c 'import refresh; assert refresh.source_id() == refresh.Path("approved-source").read_text().strip()'
+      - name: Install verified Blood compiler
+        run: |
+          mkdir "$RUNNER_TEMP/compiler"
+          curl --fail --location --retry 2 https://github.com/anomalyco/blood/releases/download/v0.0.22/blood-0.0.22-linux-x86_64.tar.gz -o "$RUNNER_TEMP/blood.tgz"
+          printf '%s  %s\n' f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b "$RUNNER_TEMP/blood.tgz" | sha256sum -c -
+          tar xf "$RUNNER_TEMP/blood.tgz" -C "$RUNNER_TEMP/compiler"
+      - name: Native policy
+        working-directory: engine
+        run: |
+          "$RUNNER_TEMP/compiler/blood" check
+          "$RUNNER_TEMP/compiler/blood" test --release
+          "$RUNNER_TEMP/compiler/blood" build --release -o "$RUNNER_TEMP/router"

@@ -1,0 +1,120 @@
+namespace engine
+
+/// Caller sends only sanitized public URLs, never a query or credential.
+priv fn prefer_base(state: str) -> bool {
+    if state == "ready" { return false }
+    if !state.starts_with("window:") { return true }
+    let n: u64 = 0
+    let misses: u64 = 0
+    for bit in state.split(":") {
+        if bit == "window" { continue }
+        if bit == "0" { misses += 1 } else if bit != "1" { return true }
+        n += 1
+    }
+    n > 8 || n == 0 || state.ends_with(":0:0:0") || (n >= 5 && misses * 2 >= n)
+}
+
+priv fn route(url: str, state: str) -> str {
+    if prefer_base(state) || url.contains("?") || url.contains("#") || url.contains("..") { return "base" }
+    if url.contains("%") || url.contains("@") || url.contains("\\") { return "base" }
+    let library = url.starts_with("https://docs.python.org/3/library/")
+    let book = url.starts_with("https://doc.rust-lang.org/book/ch")
+    if (library || book) && url.ends_with(".html") { return "try" }
+    if url.starts_with("https://kubernetes.io/docs/concepts/") && url.ends_with("/") { return "try" }
+    if url.starts_with("https://github.com/") && url.split("/").len() == 5 { return "try" }
+    if url.starts_with("https://en.wikipedia.org/wiki/") { return "try" }
+    if url.starts_with("https://www.apple.com/newsroom/20") && url.ends_with("/") { return "try" }
+    if url.starts_with("https://www.federalreserve.gov/newsevents/pressreleases/") && url.ends_with(".htm") { return "try" }
+    if url.starts_with("https://www.sec.gov/Archives/edgar/data/") && url.ends_with(".htm") { return "try" }
+    "base"
+}
+
+priv fn challenge(prefix: str) -> bool {
+    for marker in ["access denied", "verify you are human", "just a moment", "captcha", "enable javascript",
+                   "checking your browser", "security checkpoint", "unusual traffic", "verifying you are human"] {
+        if prefix.contains(marker) { return true }
+    }
+    false
+}
+
+/// Paragraph evidence comes from the source DOM, never the candidate Markdown.
+priv fn paragraphs(lines: Vec<str>, markdown: str) -> bool {
+    let anchors: Vec<str> = []
+    for line in lines {
+        let tokens = line.split(" ")
+        if tokens.len() >= 12 {
+            let a = ""
+            for i in 2..9 {
+                if i > 2 { a.push(" ") }
+                a.push(tokens[i])
+            }
+            anchors.push(a)
+        }
+    }
+    let n = anchors.len()
+    if n < 3 { return false }
+    markdown.contains(anchors[0]) && markdown.contains(anchors[n / 2]) && markdown.contains(anchors[n - 1])
+}
+
+/// Require each nonempty source row as a single row in the same order.
+priv fn tables(rows: Vec<str>, rendered: Vec<str>) -> bool {
+    let j: u64 = 0
+    if rows.len() > 1024 { return false }
+    for row in rows {
+        if row.len() == 0 { continue }
+        while j < rendered.len() && rendered[j] != row { j += 1 }
+        if j == rendered.len() { return false }
+        j += 1
+    }
+    true
+}
+
+priv fn decide(input: str) -> str {
+    let parts = input.split("\n")
+    if parts.len() == 3 && parts[0] == "route" { return route(parts[1], parts[2]) }
+    if parts.len() != 10 || parts[0] != "check" { return "base" }
+    if parts[1].len() == 0 || parts[2].len() == 0 || parts[3].len() < 800 { return "structure" }
+    if challenge(parts[4]) || parts[3].contains("�") { return "challenge" }
+    if parts[5].len() == 0 || parts[6].len() * 100 < parts[5].len() * 55 { return "coverage" }
+    if !paragraphs(parts[7].split("\t"), parts[6]) { return "anchors" }
+    if !tables(parts[8].split("\t"), parts[9].split("\t")) { return "table" }
+    "accept"
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let bytes = std.sys.Fs.read("/page") catch { _ => return 1 }
+        let s = std.text.from_utf8_lossy(bytes.view_of())
+        std.sys.Stdio.write_out(decide(s)) catch { _ => return 2 }
+        0
+    }
+}
+
+test "routing" {
+    assert route("https://docs.python.org/3/library/os.html", "ready") == "try"
+    assert route("https://docs.python.org/3/library/os.html", "cooldown") == "base"
+    assert route("https://docs.python.org/3/library/os.pdf", "ready") == "base"
+    assert route("https://docs.python.org.other/3/library/os.html", "ready") == "base"
+    assert route("https://docs.python.org/3/library/os.html?x=y", "ready") == "base"
+    assert decide("check") == "base"
+}
+
+test "missing and reordered rows" {
+    assert tables(["a", "b"], ["a", "b"])
+    assert !tables(["a", "b"], ["b", "a"])
+    assert !tables(["a", "a"], ["a"])
+    assert challenge("enable javascript to continue")
+}
+
+test "domain evidence and bounded probes" {
+    let url = "https://github.com/python/cpython"
+    assert route(url, "window:1:1:1:0:1") == "try"
+    assert route(url, "window:0:1:0:1:0") == "base"
+    assert route(url, "window:1:1:1:0:0:0") == "base"
+    assert route(url, "ready") == "try"
+    assert route("https://github.com/python/cpython/issues", "ready") == "base"
+    assert route("https://en.wikipedia.org/wiki/Finance", "ready") == "try"
+    assert route("https://www.sec.gov/Archives/edgar/data/1/2/doc.htm", "ready") == "try"
+    assert route("https://www.apple.com/newsroom/2024/02/news/", "ready") == "try"
+    assert route("https://www.federalreserve.gov/newsevents/pressreleases/test.htm", "ready") == "try"
+}
