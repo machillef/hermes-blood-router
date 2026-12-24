@@ -11,3 +11,6 @@ fcb
 stage-*/
 mode
 *.lock
+fallback-provider
+*.tgz
+*.sqlite*
