@@ -1,6 +1,9 @@
+import fcntl
 import os
 import sys
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 from agent.web_search_registry import get_provider
@@ -10,6 +13,33 @@ _ensure_plugins_discovered()
 router = get_provider("blood-router")
 r = sys.modules[type(router).__module__]
 u = "https://docs.python.org/3/library/typing.html"
+
+
+class SecContention(unittest.IsolatedAsyncioTestCase):
+    async def test_busy_lock_refuses_without_fetch_or_fallback(self):
+        url = "https://www.sec.gov/Archives/edgar/data/1/000000000000000001/test.htm"
+        temp = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.object(r, "APP", Path(temp)))
+        self.enterContext(
+            patch.dict(
+                os.environ, BLOOD_ROUTER_SEC_AGENT="Research contact@example.org"
+            )
+        )
+        self.enterContext(patch.object(r, "mode", return_value="on"))
+        self.enterContext(patch.object(r, "refusal", return_value=None))
+        self.enterContext(patch.object(r, "native", return_value="try"))
+        fetch = self.enterContext(patch.object(r, "bounded_fetch"))
+        base = AsyncMock()
+        base.extract.return_value = [{"url": url, "content": "baseline"}]
+        self.enterContext(patch.object(router, "baseline", return_value=base))
+        with (Path(temp) / "sec.lock").open("a+") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            result = (await router.extract([url]))[0]
+        base.extract.assert_not_called()
+        fetch.assert_not_called()
+        self.assertIn("refused", result["error"])
+        self.assertTrue(r.sec_slot())
+        self.assertFalse(r.sec_slot())
 
 
 class Routing(unittest.IsolatedAsyncioTestCase):

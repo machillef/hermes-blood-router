@@ -67,7 +67,10 @@ def sec_identity():
 def sec_slot():
     # Bound direct EDGAR requests across workers on this installation.
     with (APP / "sec.lock").open("a+") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
         lock.seek(0)
         now = time.time()
         if now - float(lock.read() or 0) < 1:
