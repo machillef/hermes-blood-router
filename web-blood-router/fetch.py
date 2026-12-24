@@ -1,5 +1,6 @@
 """One isolated HTTPS request. Parent kills and reaps this process at deadline."""
 
+import importlib.util
 import ipaddress
 import json
 import socket
@@ -68,8 +69,14 @@ def bounded_fetch(url: str, agent: str, deadline: float) -> bytes | None:
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         raise TimeoutError("expired download")
+    # Managed Hermes may inject dependencies without using a venv executable.
+    # Keep -I and the empty environment; only forward the dependency location.
+    spec = importlib.util.find_spec("urllib3")
+    command = [sys.executable, "-I", str(FETCH)]
+    if spec and spec.origin:
+        command.append(str(Path(spec.origin).resolve().parent.parent))
     result = subprocess.run(
-        [sys.executable, "-I", str(FETCH)],
+        command,
         input=json.dumps([url, agent]).encode(),
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
@@ -84,6 +91,8 @@ def bounded_fetch(url: str, agent: str, deadline: float) -> bytes | None:
 
 
 if __name__ == "__main__":
+    if len(sys.argv) == 2:
+        sys.path.append(sys.argv[1])
     try:
         data = fetch(*json.load(sys.stdin))
     except PermissionError:
