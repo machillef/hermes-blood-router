@@ -1,4 +1,6 @@
-# Hermes Blood Router
+# Blooter
+
+**Blood + Router** · Adaptive Markdown extraction for Hermes Agent.
 
 Experimental Linux x86-64 extraction provider for the default Hermes Agent profile. No support commitment; external PRs and issues are disabled. Not affiliated with Hermes, Blood or Firecrawl. No hosted service or API keys included.
 
