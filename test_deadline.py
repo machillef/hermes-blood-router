@@ -14,6 +14,28 @@ import fetch  # noqa: E402
 
 
 class Deadline(unittest.TestCase):
+    def test_managed_dependency_path_without_environment(self):
+        with tempfile.TemporaryDirectory() as temp:
+            worker = Path(temp) / "probe.py"
+            worker.write_text(
+                "import sys,os\nassert sys.flags.isolated and 'PYTHONPATH' not in os.environ\n"
+                "print(sys.argv[1])\n"
+            )
+            with (
+                patch.object(fetch, "FETCH", worker),
+                patch.object(
+                    fetch.importlib.util,
+                    "find_spec",
+                    return_value=type(
+                        "Spec", (), {"origin": str(Path(temp) / "urllib3/__init__.py")}
+                    ),
+                ),
+            ):
+                self.assertEqual(
+                    fetch.bounded_fetch("", "", time.monotonic() + 3).decode().strip(),
+                    str(Path(temp).resolve()),
+                )
+
     def test_expired_does_not_spawn(self):
         with patch.object(subprocess, "run") as start:
             with self.assertRaises(TimeoutError):
