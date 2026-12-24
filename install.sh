@@ -14,7 +14,7 @@ for src in engine/main.blood engine/package.blood approved-source refresh.py; do
     install -m 600 "$src" "$app/$src.new"
     mv "$app/$src.new" "$app/$src"
 done
-for src in sandbox.py metrics.py; do
+for src in sandbox.py metrics.py fetch.py; do
     install -m 600 "web-blood-router/$src" "$plugin/$src.new"
     mv "$plugin/$src.new" "$plugin/$src"
 done

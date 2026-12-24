@@ -2,18 +2,14 @@
 
 import asyncio
 import fcntl
-import ipaddress
 import json
 import logging
 import os
 import re
-import socket
 import threading
 import time
-from functools import lru_cache
 from urllib.parse import urlsplit
 
-import urllib3
 from agent.web_search_provider import WebSearchProvider
 from hermes_constants import get_hermes_home
 from tools.context import is_interrupted
@@ -21,12 +17,13 @@ from tools.website_policy import check_website_access
 from utils.url_safety import is_safe_url
 
 from . import metrics
+from .fetch import bounded_fetch
 from .sandbox import isolated
 
 BASE = "firecrawl"
 APP = get_hermes_home() / "apps/blood-router"
 DIGEST = "f4d067758f9349d96ba23b2f5e7ed0e4d8ec27d97313439eebbefcf288015954"
-LIMIT = 2 * 1024 * 1024
+DOWNLOAD_SECONDS = 4.0
 SLOT = threading.BoundedSemaphore(2)
 LOG = logging.getLogger(__name__)
 
@@ -56,17 +53,6 @@ def refusal(url):
     return {"url": url, "error": "Unsafe URL or policy verification failed"}
 
 
-@lru_cache(maxsize=8)
-def pool_for(ip: str, hostname: str) -> urllib3.HTTPSConnectionPool:
-    return urllib3.HTTPSConnectionPool(
-        str(ip),
-        port=443,
-        server_hostname=hostname,
-        assert_hostname=hostname,
-        cert_reqs="CERT_REQUIRED",
-    )
-
-
 def sec_identity():
     value = os.getenv("BLOOD_ROUTER_SEC_AGENT", "")
     return (
@@ -81,7 +67,7 @@ def sec_identity():
 def sec_slot():
     # Bound direct EDGAR requests across workers on this installation.
     with (APP / "sec.lock").open("a+") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         lock.seek(0)
         now = time.time()
         if now - float(lock.read() or 0) < 1:
@@ -93,7 +79,7 @@ def sec_slot():
         return True
 
 
-def download(url):
+def download(url, deadline: float):
     target = urlsplit(url)
     if target.scheme != "https" or target.netloc not in metrics.HOSTS:
         raise PermissionError
@@ -102,38 +88,7 @@ def download(url):
         agent = sec_identity()
         if not agent or not sec_slot():
             raise PermissionError
-    addresses = [
-        ipaddress.ip_address(x[4][0])
-        for x in socket.getaddrinfo(target.hostname, 443, type=socket.SOCK_STREAM)
-    ]
-    if not addresses or any(not ip.is_global or ip.is_multicast for ip in addresses):
-        raise PermissionError
-    ip = min(addresses, key=lambda addr: addr.version)
-    pool = pool_for(str(ip), target.hostname)
-    with pool.urlopen(
-        "GET",
-        target.path,
-        headers={
-            "Host": target.hostname,
-            "Accept-Encoding": "identity",
-            "User-Agent": agent,
-        },
-        preload_content=False,
-        redirect=False,
-        retries=False,
-        timeout=urllib3.Timeout(connect=1.5, read=2.5),
-    ) as r:
-        if r.status in (401, 403, 429):
-            raise PermissionError
-        if (
-            r.status != 200
-            or r.headers.get("Content-Type", "").split(";")[0].lower() != "text/html"
-        ):
-            return None
-        if r.headers.get("Content-Encoding", "identity") != "identity":
-            return None
-        body = r.read(LIMIT + 1, decode_content=False)
-        return body if 0 < len(body) <= LIMIT else None
+    return bounded_fetch(url, agent, deadline)
 
 
 def native(fields: list[str]) -> str:
@@ -231,11 +186,11 @@ def eligible(url: str) -> str | None:
     return host
 
 
-def attempt(url: str) -> dict | None:
+def attempt(url: str, deadline: float) -> dict | None:
     if not SLOT.acquire(False):
         return None
     try:
-        body = download(url)
+        body = download(url, deadline)
         if not body:
             return None
         # Newsroom puts substantive forward-looking statements in an aside.
@@ -266,6 +221,7 @@ def attempt(url: str) -> dict | None:
 
 
 def candidate(url: str, host: str) -> tuple[dict | None, str]:
+    deadline = time.monotonic() + DOWNLOAD_SECONDS
     denied = refusal(url)
     if denied:
         return denied, "refused"
@@ -274,7 +230,7 @@ def candidate(url: str, host: str) -> tuple[dict | None, str]:
         return None, "cooldown" if state.startswith("window:") else "base"
     if is_interrupted():
         return {"url": url, "error": "Interrupted"}, "refused"
-    result = attempt(url)
+    result = attempt(url, deadline)
     if not result:
         return None, "quality"
     return result, ("refused" if result.get("error") else "accept")

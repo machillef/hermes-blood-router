@@ -16,7 +16,7 @@ jobs:
       - name: Python state tests and source approval
         run: |
           python3 -m compileall -q web-blood-router refresh.py integration.py
-          python3 -m unittest -v test_history
+          python3 -m unittest -v test_history test_deadline
           python3 -c 'import refresh; assert refresh.source_id() == refresh.Path("approved-source").read_text().strip()'
       - name: Install verified Blood compiler
         run: |
