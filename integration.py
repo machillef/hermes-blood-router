@@ -76,6 +76,15 @@ class Routing(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([x["url"] for x in z], a)
         self.assertEqual(self.attempt.call_count, 2)
 
+    async def test_bypass_accounting(self):
+        other = "https://example.org/page?private=1"
+        await router.extract([other, other])
+        await router.extract([other, u])
+        calls = r.metrics.record.call_args_list
+        self.assertEqual(sum(c.args[2] == "bypass" for c in calls), 3)
+        self.assertNotIn("example.org", repr(calls))
+        self.assertEqual(self.attempt.call_count, 1)
+
     async def test_policy(self):
         self.refusal.return_value = {
             "url": u,
@@ -120,6 +129,11 @@ class Routing(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(r.quality(html, para * 3))
         self.assertEqual(r.quality(html, para * 3 + "\n| revenue | 12345 |"), "demo")
 
+    def test_guardian(self):
+        prefix = "https://www.theguardian.com/business/"
+        self.assertIsNone(r.eligible(prefix + "housingmarket"))
+        self.assertEqual(r.eligible(prefix + "2026/dec/25/news"), "www.theguardian.com")
+
     def test_scope(self):
         for u in [
             "https://github.com/python/cpython/issues",
@@ -152,9 +166,8 @@ class Routing(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await router.extract([u]))[0]["content"], "candidate")
 
     async def test_digest(self):
-        with patch.object(r, "DIGEST", "wrong"):
-            with self.assertRaises(ValueError):
-                r.convert(b"example", u)
+        with patch.object(r, "DIGEST", "wrong"), self.assertRaises(ValueError):
+            r.convert(b"example", u)
 
 
 if __name__ == "__main__":

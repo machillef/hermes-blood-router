@@ -17,6 +17,14 @@ priv fn prefer_base(state: str) -> bool {
 priv fn route(url: str, state: str) -> str {
     if prefer_base(state) || url.contains("?") || url.contains("#") || url.contains("..") { return "base" }
     if url.contains("%") || url.contains("@") || url.contains("\\") { return "base" }
+    if url.starts_with("https://www.gov.uk/government/") { return "try" }
+    if url.starts_with("https://www.bankofengland.co.uk/monetary-policy-summary-and-minutes/") { return "try" }
+    if url.starts_with("https://www.gilead.com/news/news-details/") { return "try" }
+    if url.starts_with("https://www.biospace.com/fda/") { return "try" }
+    if url.starts_with("https://ir.veratx.com/news-releases/news-release-details/") { return "try" }
+    if url.starts_with("https://www.stocktargetadvisor.com/blog/") { return "try" }
+    if url.starts_with("https://www.theguardian.com/business/20") { return "try" }
+    if url.starts_with("https://www.theguardian.com/society/20") { return "try" }
     let library = url.starts_with("https://docs.python.org/3/library/")
     let book = url.starts_with("https://doc.rust-lang.org/book/ch")
     if (library || book) && url.ends_with(".html") { return "try" }
@@ -88,6 +96,15 @@ pub fn main() -> u8 {
         std.sys.Stdio.write_out(decide(s)) catch { _ => return 2 }
         0
     }
+}
+
+test "public briefings" {
+    assert route("https://www.gov.uk/government/news/example", "ready") == "try"
+    assert route("https://www.gov.uk/government/news/example", "cooldown") == "base"
+    assert route("https://www.gov.uk/sign-in", "ready") == "base"
+    assert route("https://www.gov.uk.other/government/news/item", "ready") == "base"
+    assert route("https://www.biospace.com/fda/news", "ready") == "try"
+    assert route("https://www.biospace.com/fda/news?key=value", "ready") == "base"
 }
 
 test "routing" {
