@@ -78,6 +78,11 @@ class Policies(unittest.TestCase):
             self.assertEqual(policy.route(q, classify(q, owned=True)).value, "none")
         self.assertEqual(policy.route("", classify("What did we select?", owned=False)).value, "none")
         tie.assert_not_called()
+        # Personal creative brainstorm must NOT bypass the creative gate into explicit recall.
+        garden = "What are some ideas for my garden?"
+        self.assertEqual(self.policy.route(garden, classify(garden, owned=True)).value, "none")
+        self.assertEqual(self.engine.decide("memory_route", *vars(classify(garden, owned=True)).values(),
+                                            "ready", "ready", "ready").value, "ambiguous")
         self.assertEqual(self.engine.decide("memory_check", "creative", "wiki", 1, 900, 0, 1, 0, 20, 100).value,
                          "anchor_reject")
 
@@ -166,6 +171,11 @@ class Policies(unittest.TestCase):
             self.assertEqual(search.search("Python", primary, fallback, base), ["base"])
         self.assertEqual(search.evaluate_query("Python").value, "base")
         self.assertEqual(search.evaluate_query("token=x").value, "base")
+        # Short technical terms (Go, AI, C++) match topical results; single-char queries bypass cleanly.
+        self.assertEqual(search.check_results("Go", [{"title": "Go language"}, {"title": "docs"}]).value, "accept")
+        self.assertEqual(search.check_results("AI", [{"title": "AI models"}, {"title": "guide"}]).value, "accept")
+        self.assertEqual(search.check_results("C++", [{"title": "C++ reference"}, {"title": "book"}]).value, "accept")
+        self.assertEqual(search.evaluate_query("x").value, "base")
 
     def test_qualification(self):
         self.assertEqual(PolicyEngine.qualified(self.root).decide("route", "https://github.com/a/b", "ready").value,
@@ -191,9 +201,13 @@ class Policies(unittest.TestCase):
         candidate = Mock(return_value=(["public"]*9, "content"))
         base = Mock(return_value="baseline")
         url = "https://github.com/a/b"
-        with patch("policy_engine.isolated", side_effect=["try", "accept", "try", "table"]):
+        with patch("policy_engine.isolated", side_effect=["try", "accept", "try", "table"]) as run:
+            for unsupported in ("https://example.org/a", "https://example.org/b", "https://github.com/a/b?q=1"):
+                self.assertEqual(engine.extract(unsupported, candidate, base, self.metrics), "baseline")
+            self.assertEqual(self.metrics.state("web_extract", "direct"), "ready")
             self.assertEqual(engine.extract(url, candidate, base, self.metrics), "content")
             self.assertEqual(engine.extract(url, candidate, base, self.metrics), "baseline")
+            self.assertEqual(run.call_count, 4)
         self.assertEqual(self.metrics.state("web_extract", "direct"), "window:1:0")
 
     def test_native_contract(self):

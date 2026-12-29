@@ -72,6 +72,8 @@ def fallback(op, p):
     if (not owned or secret or trivial or (filing and not ask)
             or (not past and not personal and (current or (creative and not names)))):
         return "none"
+    if creative and not past:
+        return "ambiguous"
     if not ((past and stems >= 3) or (names and (ask or past)) or (personal and (ask or names))):
         return "ambiguous" if names or past or personal or (ask and stems < 3) else "none"
     if not healthy(w):
@@ -124,8 +126,18 @@ class PolicyEngine:
             raise ValueError("unknown decision")
         return PolicyDecision(value, "blood")
 
+    @staticmethod
+    def _extract_eligible(url):
+        return (type(url) is str and len(url) <= 400
+                and bool(re.fullmatch(PATTERN["u"], url))
+                and urlsplit(url).netloc in HOSTS
+                and ".." not in url and "/./" not in url and "//" not in url[8:])
+
     def extract(self, url, candidate, base, telemetry):
         """Opt-in adapter. Candidate supplies public DOM check fields and content."""
+        if not self._extract_eligible(url):
+            telemetry.record("web_extract", "direct", "base")
+            return base(url)
         start = time.monotonic()
         event = "base"
         try:
