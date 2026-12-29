@@ -77,6 +77,12 @@ def verify(binary: Path, sha: str) -> None:
         test = fields.copy()
         test[index] = value
         checks["\n".join(test)] = expected
+    checks.update({
+        "search_route\n1\nwindow:0:0:0\nready": "fallback",
+        "search_check\n10\n3\n0\n2\n1": "accept",
+        "memory_route\n1\n0\n0\n0\n1\n0\n0\n1\n0\n0\n2\nready\nready\nready": "wiki+mnimi+hindsight",
+        "memory_check\nhistory\nhindsight\n1\n399\n400\n1\n0\n40\n7500": "weak_score",
+    })
     for payload, expected in checks.items():
         if isolated(binary, sha, payload.encode()) != expected:
             raise RuntimeError("policy smoke: " + expected)

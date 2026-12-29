@@ -9,6 +9,13 @@ from functools import lru_cache
 from pathlib import Path
 
 HOSTS = {
+    "www.theguardian.com",
+    "www.gov.uk",
+    "www.bankofengland.co.uk",
+    "www.gilead.com",
+    "www.biospace.com",
+    "ir.veratx.com",
+    "www.stocktargetadvisor.com",
     "github.com",
     "en.wikipedia.org",
     "www.apple.com",
@@ -19,6 +26,7 @@ HOSTS = {
     "doc.rust-lang.org",
 }
 EVENTS = {
+    "bypass",
     "base",
     "accept",
     "quality",
@@ -48,7 +56,9 @@ def writer(root: Path, pid: int) -> sqlite3.Connection:
 
 
 def record(root: Path, host: str, event: str, ms: int = 0) -> None:
-    if host not in HOSTS or event not in EVENTS:
+    if event == "bypass":
+        host = "other"
+    elif host not in HOSTS or event not in EVENTS:
         return
     now = int(time.time())
     try:

@@ -28,6 +28,12 @@ SLOT = threading.BoundedSemaphore(2)
 LOG = logging.getLogger(__name__)
 
 
+def runtime():
+    # Named profiles own metrics and fallback settings; share only qualified artifacts.
+    shared = APP / "runtime"
+    return shared if shared.is_symlink() else APP
+
+
 def mode():
     try:
         return (APP / "mode").read_text().strip()
@@ -48,8 +54,8 @@ def refusal(url):
             }
         if is_safe_url(url):
             return None
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001 - policy errors must fail closed
+        LOG.debug("Policy unavailable: %s", type(exc).__name__)
     return {"url": url, "error": "Unsafe URL or policy verification failed"}
 
 
@@ -66,7 +72,7 @@ def sec_identity():
 
 def sec_slot():
     # Bound direct EDGAR requests across workers on this installation.
-    with (APP / "sec.lock").open("a+") as lock:
+    with (runtime() / "sec.lock").open("a+") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
@@ -95,39 +101,22 @@ def download(url, deadline: float):
 
 
 def native(fields: list[str]) -> str:
-    release = json.loads((APP / "active.json").read_text())
+    release = json.loads((runtime() / "active.json").read_text())
     sha = release["sha"]
     if not re.fullmatch("[a-f0-9]{64}", sha):
         raise ValueError("invalid manifest")
-    return isolated(APP / ("policy-" + sha), sha, "\n".join(fields).encode())
+    return isolated(runtime() / ("policy-" + sha), sha, "\n".join(fields).encode())
 
 
 def convert(body: bytes, url: str) -> str:
-    return isolated(APP / "fcb", DIGEST, body, "file", "/page", url)
+    return isolated(runtime() / "fcb", DIGEST, body, "file", "/page", url)
 
 
 def words(s: str) -> str:
     return " ".join(re.findall(r"\w+", s.casefold().replace("\\_", "_")))
 
 
-def quality(html: bytes, md: str, host: str = "") -> str | None:
-    from selectolax.lexbor import LexborHTMLParser
-
-    doc = LexborHTMLParser(html.decode("utf8"))
-    main = doc.css_first("article, main, [role=main], div.body")
-    if host == "github.com":
-        main = doc.css_first("article.markdown-body")
-    elif host == "en.wikipedia.org":
-        main = doc.css_first("#mw-content-text, .mw-parser-output")
-    elif host == "www.federalreserve.gov":
-        main = doc.css_first("#article")
-    elif host == "www.sec.gov":
-        main = doc.css_first("body")
-    elif host == "www.apple.com":
-        main = doc.css_first("article")
-    title = doc.css_first("title")
-    if main is None or title is None:
-        return None
+def clean_source(main, host: str) -> None:
     if host in {"www.apple.com", "www.federalreserve.gov", "en.wikipedia.org"}:
         for node in main.css("style, script, noscript, template, nav"):
             node.decompose()
@@ -138,7 +127,9 @@ def quality(html: bytes, md: str, host: str = "") -> str | None:
         for node in main.css("p"):
             if node.text().strip().startswith("For media inquiries, please email"):
                 node.decompose()
-    label = " ".join(title.text().split())
+
+
+def source_heading(doc, main, host: str):
     heading = main.css_first("h1")
     if (
         host in {"www.federalreserve.gov", "en.wikipedia.org", "www.sec.gov"}
@@ -147,6 +138,27 @@ def quality(html: bytes, md: str, host: str = "") -> str | None:
         heading = doc.css_first("h1, h2, .title")
     if host == "www.federalreserve.gov":
         heading = doc.css_first("h2")
+    return heading
+
+
+def quality(html: bytes, md: str, host: str = "") -> str | None:
+    from selectolax.lexbor import LexborHTMLParser
+
+    doc = LexborHTMLParser(html.decode("utf8"))
+    selector = {
+        "github.com": "article.markdown-body",
+        "en.wikipedia.org": "#mw-content-text, .mw-parser-output",
+        "www.federalreserve.gov": "#article",
+        "www.sec.gov": "body",
+        "www.apple.com": "article",
+    }.get(host, "article, main, [role=main], div.body")
+    main = doc.css_first(selector)
+    title = doc.css_first("title")
+    if main is None or title is None:
+        return None
+    clean_source(main, host)
+    label = " ".join(title.text().split())
+    heading = source_heading(doc, main, host)
     raw = " ".join(md.splitlines())
     fields = [
         "check",
@@ -176,6 +188,7 @@ def eligible(url: str) -> str | None:
         return None
     path = urlsplit(url).path
     patterns = {
+        "www.theguardian.com": r"/(business|society)/20[0-9]{2}/[a-z]{3}/[0-9]{2}/[a-z0-9-]+",
         "github.com": r"/[A-Za-z0-9-]+/[\w.-]+",
         "en.wikipedia.org": r"/wiki/[A-Za-z0-9_-]+",
         "www.apple.com": r"/newsroom/20\d\d/\d\d/[a-z0-9-]+/",
@@ -267,13 +280,13 @@ class BloodRouter(WebSearchProvider):
     async def one(self, base, url, kwargs, current):
         host = eligible(url)
         if not host:
-            return (await base.extract([url], **kwargs))[0]
+            return (await self.bypass(base, [url], kwargs))[0]
         start = time.monotonic()
         try:
             result, event = await asyncio.wait_for(
                 asyncio.to_thread(candidate, url, host), timeout=5
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - provider boundary
             LOG.debug("Blood unavailable: %s", type(exc).__name__)
             result, event = None, "failure"
         if event == "accept" and (current != "on" or mode() != "on"):
@@ -300,6 +313,11 @@ class BloodRouter(WebSearchProvider):
             )
         return result
 
+    async def bypass(self, base, urls, kwargs):
+        for _ in urls:
+            await asyncio.to_thread(metrics.record, APP, "other", "bypass")
+        return await base.extract(urls, **kwargs)
+
     async def extract(self, urls, **kwargs):
         base = self.baseline()
         current = mode()
@@ -308,7 +326,7 @@ class BloodRouter(WebSearchProvider):
             or kwargs.get("format") not in (None, "markdown")
             or not any(map(eligible, urls))
         ):
-            return await base.extract(urls, **kwargs)
+            return await self.bypass(base, urls, kwargs)
         results = []
         for url in urls:
             if is_interrupted():

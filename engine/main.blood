@@ -17,6 +17,14 @@ priv fn prefer_base(state: str) -> bool {
 priv fn route(url: str, state: str) -> str {
     if prefer_base(state) || url.contains("?") || url.contains("#") || url.contains("..") { return "base" }
     if url.contains("%") || url.contains("@") || url.contains("\\") { return "base" }
+    if url.starts_with("https://www.gov.uk/government/") { return "try" }
+    if url.starts_with("https://www.bankofengland.co.uk/monetary-policy-summary-and-minutes/") { return "try" }
+    if url.starts_with("https://www.gilead.com/news/news-details/") { return "try" }
+    if url.starts_with("https://www.biospace.com/fda/") { return "try" }
+    if url.starts_with("https://ir.veratx.com/news-releases/news-release-details/") { return "try" }
+    if url.starts_with("https://www.stocktargetadvisor.com/blog/") { return "try" }
+    if url.starts_with("https://www.theguardian.com/business/20") { return "try" }
+    if url.starts_with("https://www.theguardian.com/society/20") { return "try" }
     let library = url.starts_with("https://docs.python.org/3/library/")
     let book = url.starts_with("https://doc.rust-lang.org/book/ch")
     if (library || book) && url.ends_with(".html") { return "try" }
@@ -69,9 +77,83 @@ priv fn tables(rows: Vec<str>, rendered: Vec<str>) -> bool {
     true
 }
 
+// Canonical unsigned decimals, compared first by length, then by digit order.
+priv fn number(s: str) -> bool {
+    if s.len() == 0 || s.len() > 9 || (s.len() > 1 && s.starts_with("0")) { return false }
+    let count: u64 = 0
+    for digit in ["0","1","2","3","4","5","6","7","8","9"] {
+        count += s.split(digit).len() - 1
+    }
+    count == s.len()
+}
+
+priv fn below(a: str, b: str) -> bool {
+    a.len() < b.len() || (a.len() == b.len() && a < b)
+}
+
+priv fn flag(s: str) -> bool { s == "0" || s == "1" }
+
+priv fn memory_route(p: Vec<str>) -> str {
+    if p.len() != 15 { return "none" }
+    for i in [1u64,2,3,4,6,7,8,9,10] {
+        if !flag(p[i]) { return "none" }
+    }
+    if !number(p[5]) || !number(p[11]) { return "none" }
+    let named = p[5] != "0"
+    let past = p[6] == "1"
+    let personal = p[7] == "1"
+    let ask = p[8] == "1"
+    if p[1] != "1" || p[2] == "1" || p[3] == "1" || (p[4] == "1" && !ask) { return "none" }
+    if !past && !personal && (p[9] == "1" || (!named && p[10] == "1")) { return "none" }
+    if p[10] == "1" && !past { return "ambiguous" }
+    let explicit = (past && !below(p[11], "3")) || (named && (ask || past)) || (personal && (named || past))
+    if !explicit {
+        if named || personal || past || (ask && below(p[11], "3")) { return "ambiguous" }
+        return "none"
+    }
+    let wiki = !prefer_base(p[12])
+    let local = !prefer_base(p[13])
+    let history = !prefer_base(p[14])
+    if !wiki {
+        // This wire group has no singleton tokens. The caller intersects it with live lanes.
+        if local || history { return "mnimi+hindsight" }
+        return "none"
+    }
+    if local && history { return "wiki+mnimi+hindsight" }
+    if local { return "wiki+mnimi" }
+    if history { return "wiki+hindsight" }
+    "wiki"
+}
+
+priv fn memory_check(p: Vec<str>) -> str {
+    if p.len() != 10 { return "anchor_reject" }
+    if p[1] != "fact" && p[1] != "setting" && p[1] != "history" && p[1] != "incident" { return "anchor_reject" }
+    if p[2] != "mnimi" && p[2] != "wiki" && p[2] != "hindsight" { return "anchor_reject" }
+    if !flag(p[3]) || !flag(p[6]) || !flag(p[7]) { return "anchor_reject" }
+    if p[3] == "0" { return "bleed_reject" }
+    if !number(p[4]) || !number(p[5]) || below(p[4], p[5]) || p[6] == "0" { return "weak_score" }
+    if !number(p[8]) || !number(p[9]) || below(p[9], p[8]) || below("7500", p[8]) { return "over_budget" }
+    if p[7] == "1" { return "stale_downgrade" }
+    "accept"
+}
+
 priv fn decide(input: str) -> str {
     let parts = input.split("\n")
     if parts.len() == 3 && parts[0] == "route" { return route(parts[1], parts[2]) }
+    if parts[0] == "search_route" {
+        if parts.len() != 4 || parts[1] != "1" { return "base" }
+        if !prefer_base(parts[2]) { return "primary" }
+        if !prefer_base(parts[3]) { return "fallback" }
+        return "base"
+    }
+    if parts[0] == "search_check" {
+        if parts.len() != 6 || parts[3] != "0" { return "spam" }
+        if !number(parts[1]) || !number(parts[2]) || parts[1] == "0" || below(parts[1], parts[2]) { return "empty" }
+        if !number(parts[4]) || !number(parts[5]) || below(parts[4], parts[5]) { return "offtopic" }
+        return "accept"
+    }
+    if parts[0] == "memory_route" { return memory_route(parts) }
+    if parts[0] == "memory_check" { return memory_check(parts) }
     if parts.len() != 10 || parts[0] != "check" { return "base" }
     if parts[1].len() == 0 || parts[2].len() == 0 || parts[3].len() < 800 { return "structure" }
     if challenge(parts[4]) || parts[3].contains("�") { return "challenge" }
@@ -88,6 +170,15 @@ pub fn main() -> u8 {
         std.sys.Stdio.write_out(decide(s)) catch { _ => return 2 }
         0
     }
+}
+
+test "public briefings" {
+    assert route("https://www.gov.uk/government/news/example", "ready") == "try"
+    assert route("https://www.gov.uk/government/news/example", "cooldown") == "base"
+    assert route("https://www.gov.uk/sign-in", "ready") == "base"
+    assert route("https://www.gov.uk.other/government/news/item", "ready") == "base"
+    assert route("https://www.biospace.com/fda/news", "ready") == "try"
+    assert route("https://www.biospace.com/fda/news?key=value", "ready") == "base"
 }
 
 test "routing" {
@@ -117,4 +208,58 @@ test "domain evidence and bounded probes" {
     assert route("https://www.sec.gov/Archives/edgar/data/1/2/doc.htm", "ready") == "try"
     assert route("https://www.apple.com/newsroom/2024/02/news/", "ready") == "try"
     assert route("https://www.federalreserve.gov/newsevents/pressreleases/test.htm", "ready") == "try"
+}
+
+test "search failover and thresholds" {
+    assert decide("search_route\n1\nready\nready") == "primary"
+    assert decide("search_route\n1\nwindow:0:0:0\nready") == "fallback"
+    assert decide("search_route\n1\ncooldown\ncooldown") == "base"
+    assert decide("search_route\n0\nready\nready") == "base"
+    assert decide("search_route\n1\nready") == "base"
+    assert decide("search_check\n10\n9\n0\n2\n2") == "accept"
+    assert decide("search_check\n3\n4\n0\n0\n1") == "empty"
+    assert decide("search_check\n3\n1\n1\n2\n1") == "spam"
+    assert decide("search_check\n3\n1\n0\n0\n1") == "offtopic"
+    assert decide("search_check\n3\n1\n0\n0") == "spam"
+    assert !number("01") && !number("x9") && number("0") && number("100")
+}
+
+test "memory subsets" {
+    let ask = "memory_route\n1\n0\n0\n0\n1\n0\n0\n1\n0\n0\n2\n"
+    assert decide("${ask}ready\nready\nready") == "wiki+mnimi+hindsight"
+    assert decide("${ask}window:0:0:0\nready\nready") == "mnimi+hindsight"
+    assert decide("${ask}ready\ncooldown\nready") == "wiki+hindsight"
+    assert decide("${ask}ready\nready\ncooldown") == "wiki+mnimi"
+    assert decide("${ask}ready\ncooldown\ncooldown") == "wiki"
+    assert decide("${ask}cooldown\ncooldown\ncooldown") == "none"
+    assert decide("${ask}ready\nready") == "none"
+}
+
+test "abstention precedes recall" {
+    let tail = "\n1\n1\n1\n1\n0\n0\n4\nready\nready\nready"
+    assert decide("memory_route\n0\n0\n0\n0${tail}") == "none"
+    assert decide("memory_route\n1\n1\n0\n0${tail}") == "none"
+    assert decide("memory_route\n1\n0\n1\n0${tail}") == "none"
+    let head = "memory_route\n1\n0\n0\n"
+    let end = "\nready\nready\nready"
+    assert decide("${head}1\n1\n1\n1\n0\n0\n0\n3${end}") == "none"
+    assert decide("${head}0\n0\n0\n0\n1\n0\n1\n5${end}") == "none"
+    assert decide("${head}0\n0\n0\n1\n1\n0\n1\n5${end}") == "ambiguous"
+    assert decide("${head}0\n1\n0\n1\n1\n0\n1\n5${end}") == "ambiguous"
+    assert decide("${head}0\n1\n0\n0\n1\n1\n0\n4${end}") == "none"
+    assert decide("${head}0\n1\n0\n0\n0\n0\n0\n2${end}") == "ambiguous"
+    assert decide("${head}0\n0\n0\n1\n1\n0\n0\n6${end}") == "ambiguous"
+    assert decide("${head}0\n0\n0\n0\n1\n0\n0\n1${end}") == "ambiguous"
+    assert decide("${head}0\n0\n1\n0\n1\n0\n0\n3${end}") == "wiki+mnimi+hindsight"
+}
+
+test "memory quality" {
+    let start = "memory_check\nhistory\nhindsight\n"
+    assert decide("${start}1\n400\n400\n1\n0\n7500\n7500") == "accept"
+    assert decide("${start}1\n399\n400\n1\n1\n40\n7500") == "weak_score"
+    assert decide("${start}0\n900\n400\n1\n0\n40\n7500") == "bleed_reject"
+    assert decide("${start}1\n900\n400\n1\n1\n40\n7500") == "stale_downgrade"
+    assert decide("${start}1\n900\n400\n1\n1\n41\n40") == "over_budget"
+    assert decide("memory_check\ngeneral\nwiki\n1\n900\n400\n1\n0\n40\n7500") == "anchor_reject"
+    assert decide("memory_check") == "anchor_reject"
 }
