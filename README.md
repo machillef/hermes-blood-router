@@ -47,3 +47,32 @@ printf 'shadow\n' > "$app/mode"
 ## Development
 
 Run `python3 -m unittest test_history test_deadline`, then `cd engine && blood check && blood test --release && blood build --release -o ../policy-local`. After reviewing intentional policy changes, regenerate the fingerprint from the repository root with `python3 -c 'import refresh; print(refresh.source_id())' > approved-source`. CI verifies this consistency check; it is not a signature. GitHub-hosted CI tests native policy and SQLite history without credentials. Live extraction and Hermes integration require a configured local installation.
+
+## Opt-in policy adapters
+
+The standalone Python modules at the checkout root share the qualified policy and a separate
+`policy-telemetry.db`. They do not replace the installed extraction provider, change its history,
+or register a search provider. Pass a private state directory to `Telemetry`, and call
+`PolicyEngine.qualified(directory)` with a release manifest and approved binary. Missing artifacts
+select conservative Python decisions. Invalid manifests, digests and unexpected native responses
+are errors. The Python extraction fallback delegates to the baseline.
+
+- `PolicyEngine.extract` takes a sanitized public URL, a candidate returning the nine normalized
+  check fields and content, a baseline callback and telemetry. The caller owns access checks.
+- `SearchPolicy.search` takes a query and primary, fallback and baseline callbacks. The native
+  policy receives eligibility, recent outcomes, result and topical counts and a spam flag.
+- `MemoryPolicy.route` takes the query and structural `Signals`. Supply trusted ownership and
+  cue tables to `classify`, or generate the signals in the application. Only an ambiguous result
+  invokes an optional classifier, before retrieval. It must return a JSON string with schema
+  version 1, a boolean memory decision, kind, lanes and confidence. Invalid or late responses
+  abstain, with a 60 second pause. The caller must bound its own network transport.
+- `MemoryPolicy.collect` accepts a lane callback yielding `Evidence` and a per-session set of
+  content digests. No matching name requirement means `named_match=True`. Historical evidence
+  conflicting with current sources gets a warning. The 7,500 character limit includes framing.
+  The wire group for both non-wiki sources is intersected with healthy lanes before retrieval.
+- `Telemetry(directory, shadow=True)` records observations without refreshing the live window.
+  Each policy lane keeps at most eight outcomes, expiring after 600 seconds of inactivity.
+  Only fixed categories and integer durations are recorded. The original plugin metrics are unchanged.
+
+Run `POLICY_BINARY="$PWD/policy-local" python3 -m unittest -v test_policy` after building
+to include the sandboxed contract checks. The tests require no service accounts.
