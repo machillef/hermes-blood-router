@@ -78,10 +78,14 @@ class Policies(unittest.TestCase):
             self.assertEqual(policy.route(q, classify(q, owned=True)).value, "none")
         self.assertEqual(policy.route("", classify("What did we select?", owned=False)).value, "none")
         tie.assert_not_called()
-        # Personal creative brainstorm must NOT bypass the creative gate into explicit recall.
+        # Personal creative brainstorm or generic personal ask without past/project must go ambiguous, not explicit recall.
         garden = "What are some ideas for my garden?"
         self.assertEqual(self.policy.route(garden, classify(garden, owned=True)).value, "none")
         self.assertEqual(self.engine.decide("memory_route", *vars(classify(garden, owned=True)).values(),
+                                            "ready", "ready", "ready").value, "ambiguous")
+        opinion = "What do you honestly think of my plan?"
+        self.assertEqual(self.policy.route(opinion, classify(opinion, owned=True)).value, "none")
+        self.assertEqual(self.engine.decide("memory_route", *vars(classify(opinion, owned=True)).values(),
                                             "ready", "ready", "ready").value, "ambiguous")
         self.assertEqual(self.engine.decide("memory_check", "creative", "wiki", 1, 900, 0, 1, 0, 20, 100).value,
                          "anchor_reject")

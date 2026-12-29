@@ -74,7 +74,7 @@ def fallback(op, p):
         return "none"
     if creative and not past:
         return "ambiguous"
-    if not ((past and stems >= 3) or (names and (ask or past)) or (personal and (ask or names))):
+    if not ((past and stems >= 3) or (names and (ask or past)) or (personal and (names or past))):
         return "ambiguous" if names or past or personal or (ask and stems < 3) else "none"
     if not healthy(w):
         return "mnimi+hindsight" if healthy(m) or healthy(h) else "none"
